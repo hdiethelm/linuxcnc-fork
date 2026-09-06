@@ -1,3 +1,22 @@
+/* Copyright (C) 2016 Jeff Epler <jepler@unpythonic.net>
+ * Copyright (C) 2026 Hannes Diethelm <hannes.diethelm@gmail.com>
+ *   Copy uspace_xenomai.cc and adapted to Xenomai4 EVL
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 #include "config.h"
 #include "rtapi.h"
 #include "rtapi_uspace.hh"
@@ -13,6 +32,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <cstring>
+#include <stdexcept>
 #ifdef HAVE_SYS_IO_H
 #include <sys/io.h>
 #endif
@@ -29,6 +49,16 @@ struct RtaiTask : rtapi_task {
 struct XenomaiApp : RtapiApp {
     XenomaiApp() : RtapiApp(SCHED_FIFO) {
         pthread_once(&key_once, init_key);
+         WithRoot r;
+        /* Attach to the EVL core for rtapi_app, so modules can use EVL core
+         * functions also in rtapi_app_main. This has no influence on realtime
+         * due to rtapi_app will run with SCHED_WEAK.
+         */
+        int tfd = evl_attach_self("linuxcnc-rtapi_app:%d", gettid());
+        if (tfd < 0) {
+            rtapi_print("evl_attach_self() failed ret %i errno %i\n", tfd, errno);
+            throw std::invalid_argument("evl_attach_self() failed");
+        }
     }
 
     RtaiTask *do_task_new() {
@@ -98,8 +128,8 @@ struct XenomaiApp : RtapiApp {
         {
             WithRoot r;
             /* Attach to the core. */
-            int tfd = evl_attach_self("linuxcnc-thread:%d", gettid());
-            if (tfd < 0){
+            int tfd = evl_attach_self("linuxcnc-realtime:%d", gettid());
+            if (tfd < 0) {
                 rtapi_print("evl_attach_self() failed ret %i errno %i\n", tfd, errno);
                 return nullptr;
             }
