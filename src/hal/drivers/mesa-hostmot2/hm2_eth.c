@@ -523,7 +523,7 @@ bool use_iptables() {
     return iptables_state;
 }
 
-void clear_iptables() {
+static void clear_iptables() {
     shell(IPTABLES" -F "CHAIN" > /dev/null 2>&1");
 }
 
@@ -603,7 +603,7 @@ static int install_iptables_rule(const char *fmt, ...) {
     return -EINVAL;
 }
 
-int install_iptables_board(int sockfd) {
+static int install_iptables_board(int sockfd) {
     struct sockaddr_in srcaddr, dstaddr;
     char srchost[16], dsthost[16]; // enough for 255.255.255.255\0
 
@@ -624,7 +624,7 @@ int install_iptables_board(int sockfd) {
     return res;
 }
 
-int install_iptables_perinterface(const char *ifbuf) {
+static int install_iptables_perinterface(const char *ifbuf) {
     // without this rule, 'ping' spews a lot of messages like
     //    From 192.168.1.1 icmp_seq=5 Packet filtered
     // many times for each ping packet sent.  With this rule,
@@ -694,7 +694,24 @@ static int init_board(hm2_eth_t *board, const char *board_ip, const char *board_
         return -1;
     }
 
-    return board->init_board(board, board_ip);
+    int ret;
+    ret = board->init_board(board, board_ip);
+    if (ret < 0) return ret;
+
+    if(!use_iptables()) {
+        LL_PRINT(\
+            "WARNING: Unable to restrict other access to the hm2-eth device.\n"
+            "This means that other software using the same network interface can violate\n"
+            "realtime guarantees.  See hm2_eth(9) for more information.\n");
+    }
+
+    if(use_iptables())
+    {
+        ret = install_iptables_board(board->sockfd);
+        if(ret < 0) return ret;
+    }
+
+    return 0;
 }
 
 /// ethernet io functions mapping
@@ -1614,7 +1631,12 @@ int rtapi_app_main(void) {
 error:
     for(i = 0; i<MAX_ETH_BOARDS && board_ip[i] && board_ip[i][0]; i++)
         close_board(&boards[i]);
-    if(use_iptables()) clear_iptables();
+
+    if(use_iptables()){
+        clear_iptables();
+        cleanup_iptables();
+    }
+
     kvlist_free(&board_num);
     kvlist_free(&ifnames);
     hal_exit(comp_id);
@@ -1627,7 +1649,10 @@ void rtapi_app_exit(void) {
     for(i = 0; i<MAX_ETH_BOARDS && board_ip[i] && board_ip[i][0]; i++)
         close_board(&boards[i]);
 
-    if(use_iptables()) cleanup_iptables();
+    if(use_iptables()){
+        clear_iptables();
+        cleanup_iptables();
+    }
 
     kvlist_free(&board_num);
     kvlist_free(&ifnames);
